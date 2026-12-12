@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AI Commit",
+    "description": "Generate commit messages from staged changes with AI, then confirm to commit and push."
+  }
+}
