@@ -50,7 +50,7 @@ async function generateMessage(ctx, diff, signal) {
     provider: sel.provider,
     model: sel.model,
     system: SYSTEM,
-    messages: [{ role: 'user', content: `以下是暂存的 git diff，请据此生成提交信息：\n\n${diff}` }],
+    messages: [{ role: 'user', content: [{ type: 'text', text: `以下是暂存的 git diff，请据此生成提交信息：\n\n${diff}` }] }],
     maxTokens: 200,
     signal,
   })) {
