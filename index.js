@@ -1,16 +1,21 @@
 // Host half of @local/ai-commit.
-// Flow: git diff --cached -> AI (configured default model) -> user confirms -> git commit / push.
+// Flow: git diff --cached -> AI (current conversation model) -> user confirms -> git commit / push.
 // Every git call goes through the abstract subprocess service (no shell, argv arrays only).
+// Exposed as a skill (skills/ai-commit/SKILL.md) wrapping the aicommit tool: no slash command.
 
 const SYSTEM = [
-  'You are a git commit message generator.',
-  'Reply with ONLY one line: a Conventional Commit message in the form "type(scope): subject".',
-  'Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert.',
+  'You write git commit messages.',
+  'Reply with ONLY one line in the form "type(scope): subject".',
+  'Keep the type prefix in English: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert.',
+  'Write scope and subject in Simplified Chinese (简体中文). Never write the subject in English.',
+  'Describe what actually changed: be specific, not vague. Bad: "更新代码". Good: "修复暂存区为空时的报错".',
+  'Keep the subject under 50 characters. Omit the scope when no clear module applies.',
   'No markdown, no quotes, no explanation, no trailing period.',
 ].join(' ');
 
 const MAX_DIFF_CHARS = 12000;
 const COLLECT = { maxBytes: 400000, spill: { maxBytes: 400000 } };
+const EFFORT_RANK = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 async function git(sub, cwd, args, signal) {
   const proc = sub.spawn({
@@ -35,27 +40,60 @@ function cleanMessage(text) {
     .replace(/```$/, '')
     .trim();
   s = s.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
-  return s.replace(/^["'`]|["'`]$/g, '').trim();
+  // Models like to wrap Chinese subjects in full-width quotes or 「」.
+  return s.replace(/^["'`“”「」]|["'`“”「」]$/g, '').trim();
 }
 
-async function generateMessage(ctx, diff, signal) {
+// The model THIS conversation is actually using, not the profile default.
+function currentRouteOf(agent, models) {
+  try {
+    const cfg = agent?.session?.requestHeader?.()?.config;
+    if (cfg?.provider && cfg?.model) return { provider: cfg.provider, model: cfg.model };
+  } catch {}
+  try {
+    const o = agent?.options;
+    if (o?.provider && o?.model) return { provider: o.provider, model: o.model };
+  } catch {}
+  const sel = models?.currentSelection?.();
+  if (sel?.provider && sel?.model) return { provider: sel.provider, model: sel.model };
+  return undefined;
+}
+
+// Lowest available reasoning effort: a one-line commit message needs no deep thinking.
+async function lowestEffort(llm, route) {
+  if (typeof llm.resolveModelInfo !== 'function') return undefined;
+  const info = await Promise.resolve(llm.resolveModelInfo(route.provider, route.model)).catch(() => undefined);
+  const efforts = info?.reasoning?.efforts;
+  if (!Array.isArray(efforts)) return undefined;
+  let best;
+  let bestRank = Infinity;
+  for (const entry of efforts) {
+    const id = typeof entry === 'string' ? entry : entry?.id;
+    const rank = EFFORT_RANK.indexOf(id);
+    if (rank >= 0 && rank < bestRank) { best = id; bestRank = rank; }
+  }
+  return best;
+}
+
+async function generateMessage(ctx, agent, diff, signal) {
   const llm = ctx.get('llm');
-  const models = ctx.get('agentDefaultModel');
-  if (!llm || !models) throw new Error('当前环境缺少 llm 服务或默认模型设置');
-  const sel = models.currentSelection();
-  if (!sel?.provider || !sel?.model) throw new Error('未配置默认模型，请先在设置中选择模型');
+  if (!llm) throw new Error('当前环境缺少 llm 服务');
+  const route = currentRouteOf(agent, ctx.get('agentDefaultModel'));
+  if (!route) throw new Error('未确定当前会话模型，请先在设置中选择模型');
+  const effort = await lowestEffort(llm, route);
 
   let text = '';
   for await (const chunk of llm.stream({
-    provider: sel.provider,
-    model: sel.model,
+    provider: route.provider,
+    model: route.model,
+    ...(effort ? { reasoningEffort: effort } : {}),
     system: SYSTEM,
     messages: [{ role: 'user', content: [{ type: 'text', text: `以下是暂存的 git diff，请据此生成提交信息：\n\n${diff}` }] }],
-    maxTokens: 200,
+    maxTokens: 512,
     signal,
   })) {
     if (chunk.type === 'text-delta') text += chunk.text;
-    if (chunk.type === 'finish' && (chunk.reason.kind === 'error' || chunk.reason.kind === 'aborted')) {
+    if (chunk.type === 'finish' && (chunk.reason?.kind === 'error' || chunk.reason?.kind === 'aborted')) {
       throw new Error(`AI 生成失败: ${chunk.reason.failure?.message ?? chunk.reason.kind}`);
     }
   }
@@ -66,11 +104,10 @@ async function generateMessage(ctx, diff, signal) {
 
 // Core services must exist before this plugin loads; llm/agentDefaultModel are
 // resolved lazily at call time so the plugin still loads if a route is absent.
-export const inject = ['subprocess', 'commands', 'tools', 'userQuestions', 'workingDirectory'];
+export const inject = ['subprocess', 'tools', 'userQuestions', 'workingDirectory'];
 
 export function apply(ctx) {
   const sub = ctx.subprocess;
-  const commands = ctx.commands;
   const tools = ctx.tools;
   const questions = ctx.userQuestions;
   const wd = ctx.workingDirectory;
@@ -83,7 +120,7 @@ export function apply(ctx) {
     const promptDiff = diff.length > MAX_DIFF_CHARS
       ? diff.slice(0, MAX_DIFF_CHARS) + '\n…(diff 过长，已截断)'
       : diff;
-    const message = await generateMessage(ctx, promptDiff, signal);
+    const message = await generateMessage(ctx, agent, promptDiff, signal);
 
     const answer = await questions.ask({
       agent,
@@ -118,18 +155,9 @@ export function apply(ctx) {
     }
   }
 
-  const offCommand = commands.register({
+  const offTool = tools.register({
     name: 'aicommit',
-    description: '根据暂存区 diff 用 AI 生成提交信息，确认后提交并可选推送',
-    handler: async (inv) => {
-      const text = await safeFlow(inv.agent, inv.signal);
-      return { kind: text.startsWith('失败：') ? 'error' : 'success', text };
-    },
-  });
-
-  const offTool = tools?.register({
-    name: 'aicommit',
-    description: '分析当前仓库暂存区的 diff，用 AI 生成 Conventional Commit 提交信息，然后让用户确认是否提交以及是否推送到远程。',
+    description: '分析当前仓库暂存区的 diff，用 AI 生成中文 Conventional Commit 提交信息（type(scope): 中文描述），然后让用户确认是否提交以及是否推送到远程。使用说明见 ai-commit 技能。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: {
       schema: { type: 'string' },
@@ -139,7 +167,6 @@ export function apply(ctx) {
   });
 
   ctx.effect(() => () => {
-    offCommand();
-    offTool?.();
+    offTool();
   });
 }

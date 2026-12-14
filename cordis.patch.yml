@@ -1,3 +1,11 @@
 - insert:
     - id: ai-commit
       name: '@local/ai-commit'
+    # Skill half: the packaged skills/ dir is the skill root, so SKILL.md stays
+    # the single source of truth (name/description in frontmatter, no duplication).
+    - id: ai-commit-skill
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: ai-commit
+        includeDefaultRoots: false
+        bundledSkillDir: !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@local/ai-commit/package.json')), 'skills')

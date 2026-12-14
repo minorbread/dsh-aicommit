@@ -25,14 +25,17 @@ git clone https://github.com/minorbread/dsh-aicommit.git
 
 （等价于调用 `plugin_manager` 的 `install_bundle`，target 指向 clone 出来的目录）
 
-装完**刷新 Web GUI 页面**让斜杠命令目录缓存更新。若重装了同名插件，先移除旧的 bundle 再装。
+装完**刷新 Web GUI 页面**让技能目录缓存更新。若重装了同名插件，先移除旧的 bundle 再装。
 
 ## 使用
 
-两种方式：
+本插件**不注册斜杠命令**，能力通过技能暴露：模型看到 `ai-commit` 技能后，按技能说明调用 `aicommit` 工具。
 
-1. 斜杠命令：在输入框输入 `/aicommit` 并回车
-2. 工具：直接在对话里说「提交暂存区」，让模型调用 `aicommit` 工具
+直接用日常说法即可，模型会自动带上技能：
+
+- 「提交暂存区」「AI 提交」「生成提交信息并推送」
+
+技能的发现与下发由 DSH 的 `ctx.skills` 负责，`skills/ai-commit/SKILL.md` 是唯一真源（技能名、描述都在其 frontmatter 里）。
 
 运行结果不是聊天消息，而是**输入框上方的通知条 + 确认卡片**，别当成没反应。会话销毁后结果只留在 console 里。
 
@@ -57,8 +60,8 @@ git commit -m <message>   → 可选 git push
 
 ## 常见问题
 
-**输入 `/aicommit` 没反应？**
-刷新 GUI 页面（命令目录是会话级缓存，插件运行中装的可能没进缓存）；确认当前会话在 git 仓库里；留意通知条而非聊天区。
+**说了「提交暂存区」但模型没调用工具？**
+确认插件已加载、且刷新过 GUI 页面（技能目录是会话级缓存）；必要时直接点名技能「用 ai-commit 技能提交」。留意通知条而非聊天区。
 
 **报 `git diff 失败 (exit 129): unknown option cached`？**
 当前目录不是 git 仓库（`git diff` 走了 `--no-index` 分支）。切到真正的仓库再试。
@@ -73,8 +76,10 @@ git commit -m <message>   → 可选 git push
 
 | 文件 | 作用 |
 | --- | --- |
-| `index.js` | Host 插件主体：命令、工具、git 流程、AI 生成 |
-| `cordis.patch.yml` | bundle patch，插入 `ai-commit` 插件行 |
-| `package.json` | bundle 清单，声明 patch 与导出资源 |
+| `index.js` | Host 插件主体：注册 `aicommit` 工具、git 流程、AI 生成 |
+| `skills/ai-commit/SKILL.md` | 技能本体：何时用、怎么调、失败怎么读（技能唯一真源） |
+| `cordis.patch.yml` | bundle patch：插入 `ai-commit` 插件行 + 文件系统技能提供方 |
+| `package.json` | bundle 清单，声明 patch、`skills` 与导出资源 |
+| `selfcheck.mjs` | 自检：`node selfcheck.mjs`，校验技能与接线没被改坏 |
 | `locale/en.json`、`locale/zh.json` | 插件管理器里显示的中英文标题/描述 |
 | `icon.svg` | 图标 |
