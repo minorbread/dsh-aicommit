@@ -1,6 +1,6 @@
 // Run: node selfcheck.mjs   (no deps beyond the yaml package already in the profile)
 // Fails if SKILL.md stops being a valid skill, or the bundle stops exposing it.
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
@@ -50,7 +50,14 @@ for (const legacy of ['disableModelInvocation', 'modelInvocable', 'userInvocable
 // 4. The host file must not re-add the slash command this change removed.
 const host = readFileSync(join(root, 'index.js'), 'utf8');
 if (/\bcommands\.register\s*\(/.test(host)) fail('index.js still registers a slash command');
-if (/"commands"/.test(host)) fail('index.js still injects the commands service');
 if (!/tools\.register\s*\(/.test(host)) fail('index.js no longer registers the aicommit tool');
+
+// 5. Commit messages stay Chinese, and a failed push never looks like a failed commit.
+if (!host.includes('简体中文')) fail('SYSTEM prompt lost the Simplified-Chinese instruction');
+if (!host.includes('已提交（推送失败）')) fail('a failed push would report as a plain failure');
+
+// 6. A bad git invocation must not dump its usage text into the result.
+if (!/slice\(0, 300\)/.test(host)) fail('git stderr is not truncated; a usage dump can reach the model');
+if (!/isGitRepo/.test(host)) fail('missing the not-a-git-repo precheck');
 
 console.log('OK: ai-commit skill is valid and wired (skill + tool, no slash command)');

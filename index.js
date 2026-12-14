@@ -29,9 +29,23 @@ async function git(sub, cwd, args, signal) {
   const stdout = proc.collected.stdout?.readFrom(0)?.text ?? '';
   const stderr = proc.collected.stderr?.readFrom(0)?.text ?? '';
   if (outcome.exitCode !== 0) {
-    throw new Error(`git ${args[0]} 失败 (exit ${outcome.exitCode}): ${(stderr || stdout).trim()}`);
+    // git dumps its whole usage text for a bad option; the first line is the only
+    // part a reader can act on, and a 100-line wall of text derails the model.
+    const first = (stderr || stdout).trim().split(/\r?\n/).filter(Boolean)[0] ?? '';
+    throw new Error(`git ${args[0]} 失败 (exit ${outcome.exitCode}): ${first.slice(0, 300)}`);
   }
   return stdout;
+}
+
+// `git diff --cached` outside a repo falls through to `--no-index` and reports a
+// confusing "unknown option cached". Check first so the message says what's wrong.
+async function isGitRepo(sub, cwd, signal) {
+  try {
+    const out = await git(sub, cwd, ['rev-parse', '--is-inside-work-tree'], signal);
+    return out.trim() === 'true';
+  } catch {
+    return false;
+  }
 }
 
 function cleanMessage(text) {
@@ -114,6 +128,9 @@ export function apply(ctx) {
 
   async function commitFlow(agent, signal) {
     const cwd = wd ? await wd.ensure(agent, signal) : process.cwd();
+    if (!(await isGitRepo(sub, cwd, signal))) {
+      throw new Error(`当前目录不是 git 仓库：${cwd}`);
+    }
     const diff = await git(sub, cwd, ['diff', '--cached', '--no-color'], signal);
     if (!diff.trim()) return '暂存区没有改动，请先 git add。';
 
@@ -141,17 +158,40 @@ export function apply(ctx) {
 
     await git(sub, cwd, ['commit', '-m', message], signal);
     if (choice === '提交并推送') {
-      await git(sub, cwd, ['push'], signal);
+      try {
+        await git(sub, cwd, ['push'], signal);
+      } catch (err) {
+        // The commit already landed; say so, or the failure reads like nothing happened.
+        const detail = err instanceof Error ? err.message : String(err);
+        return `已提交（推送失败）：${message}\n\n${detail}`;
+      }
       return `已提交并推送：${message}`;
     }
     return `已提交（未推送）：${message}`;
+  }
+
+  // raw error -> what the user can actually do about it
+  function explain(message) {
+    if (/不是 git 仓库|unknown option cached|not a git repository/i.test(message)) {
+      return '请把会话工作目录切到那个 git 仓库再重试。';
+    }
+    if (/未配置默认模型|未确定当前会话模型|缺少 llm 服务/.test(message)) {
+      return '先在 DSH 设置里选一个默认模型，再重试。';
+    }
+    if (/暂存区没有改动/.test(message)) return '先 git add 要提交的改动。';
+    if (/Permission denied|Authentication failed|Could not read from remote/i.test(message)) {
+      return '提交已经成功，只是推送失败。检查本机 git 凭据（SSH key 或 PAT）。';
+    }
+    return '';
   }
 
   async function safeFlow(agent, signal) {
     try {
       return await commitFlow(agent, signal);
     } catch (err) {
-      return `失败：${err instanceof Error ? err.message : String(err)}`;
+      const message = err instanceof Error ? err.message : String(err);
+      const hint = explain(message);
+      return hint ? `失败：${message}\n\n${hint}` : `失败：${message}`;
     }
   }
 
