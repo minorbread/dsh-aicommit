@@ -5,10 +5,11 @@
 
 const SYSTEM = [
   'You write git commit messages.',
-  'Format: a subject line "type(scope): subject", then an optional blank line and "- " bullet items, one per concrete change.',
+  'Format: a subject line "type(scope): subject", then an optional blank line and "- " bullet items.',
+  'Group the changes by feature/behaviour: each bullet covers one cohesive function, never one file or one small edit. Merge related details into the same bullet; aim for 1-4 bullets and drop trivial internal churn.',
   'Keep the type prefix in English: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert.',
   'Write scope, subject and every bullet in Simplified Chinese (简体中文). Never write them in English.',
-  'Describe what actually changed: be specific, not vague. Bad: "更新代码". Good: "修复暂存区为空时的报错".',
+  'Describe the outcome of each group: be specific, not vague. Bad: "更新代码". Good: "修复暂存区为空时的报错".',
   'Keep the subject under 50 characters. Omit the scope when no clear module applies.',
   'No code fence, no quotes, no explanation, no trailing period.',
 ].join(' ');

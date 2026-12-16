@@ -54,6 +54,7 @@ if (!/tools\.register\s*\(/.test(host)) fail('index.js no longer registers the a
 
 // 5. Commit messages stay Chinese, and a failed push never looks like a failed commit.
 if (!host.includes('简体中文')) fail('SYSTEM prompt lost the Simplified-Chinese instruction');
+if (!host.includes('Group the changes')) fail('SYSTEM prompt lost the group-by-feature instruction');
 if (!host.includes('已提交（推送失败）')) fail('a failed push would report as a plain failure');
 
 // 6. A bad git invocation must not dump its usage text into the result.
