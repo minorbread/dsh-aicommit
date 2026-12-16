@@ -5,12 +5,12 @@
 
 const SYSTEM = [
   'You write git commit messages.',
-  'Reply with ONLY one line in the form "type(scope): subject".',
+  'Format: a subject line "type(scope): subject", then an optional blank line and "- " bullet items, one per concrete change.',
   'Keep the type prefix in English: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert.',
-  'Write scope and subject in Simplified Chinese (简体中文). Never write the subject in English.',
+  'Write scope, subject and every bullet in Simplified Chinese (简体中文). Never write them in English.',
   'Describe what actually changed: be specific, not vague. Bad: "更新代码". Good: "修复暂存区为空时的报错".',
   'Keep the subject under 50 characters. Omit the scope when no clear module applies.',
-  'No markdown, no quotes, no explanation, no trailing period.',
+  'No code fence, no quotes, no explanation, no trailing period.',
 ].join(' ');
 
 const MAX_DIFF_CHARS = 12000;
@@ -48,14 +48,27 @@ async function isGitRepo(sub, cwd, signal) {
   }
 }
 
-function cleanMessage(text) {
+const COMMIT_HEADER = /^[a-z]+(?:\([^)]+\))?!?:\s*\S/;
+
+// Keep the subject line plus the bullet body: a multi-change commit is not
+// complete without its list. Anything not already bulleted becomes one.
+export function cleanMessage(text) {
   let s = text.trim()
     .replace(/^```(?:text|markdown)?\s*/i, '')
     .replace(/```$/, '')
     .trim();
-  s = s.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
-  // Models like to wrap Chinese subjects in full-width quotes or 「」.
-  return s.replace(/^["'`“”「」]|["'`“”「」]$/g, '').trim();
+  const lines = s.split(/\r?\n/).map((l) => l.trim());
+  // Skip a preamble line if the model added one; prefer the real header.
+  let headerIdx = lines.findIndex((l) => COMMIT_HEADER.test(l));
+  if (headerIdx < 0) headerIdx = lines.findIndex((l) => l);
+  if (headerIdx < 0) return '';
+  const header = lines[headerIdx].replace(/^["'`“”「」]|["'`“”「」]$/g, '').trim();
+  const body = [];
+  for (const line of lines.slice(headerIdx + 1)) {
+    if (!line) continue;
+    body.push(/^[-*]\s+/.test(line) ? line.replace(/^[-*]\s+/, '- ') : `- ${line}`);
+  }
+  return body.length ? `${header}\n\n${body.join('\n')}` : header;
 }
 
 // The model THIS conversation is actually using, not the profile default.
@@ -103,7 +116,7 @@ async function generateMessage(ctx, agent, diff, signal) {
     ...(effort ? { reasoningEffort: effort } : {}),
     system: SYSTEM,
     messages: [{ role: 'user', content: [{ type: 'text', text: `以下是暂存的 git diff，请据此生成提交信息：\n\n${diff}` }] }],
-    maxTokens: 512,
+    maxTokens: 1024,
     signal,
   })) {
     if (chunk.type === 'text-delta') text += chunk.text;

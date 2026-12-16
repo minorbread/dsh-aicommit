@@ -2,7 +2,7 @@
 // Fails if SKILL.md stops being a valid skill, or the bundle stops exposing it.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -59,5 +59,12 @@ if (!host.includes('已提交（推送失败）')) fail('a failed push would rep
 // 6. A bad git invocation must not dump its usage text into the result.
 if (!/slice\(0, 300\)/.test(host)) fail('git stderr is not truncated; a usage dump can reach the model');
 if (!/isGitRepo/.test(host)) fail('missing the not-a-git-repo precheck');
+
+// 7. Multi-line commit messages (subject + bullet body) survive cleanMessage.
+const { cleanMessage } = await import(pathToFileURL(join(root, 'index.js')).href);
+const multi = cleanMessage('```\nfeat(x): 新功能\n\n- 第一条\n* 第二条\n\n第三条\n```');
+const expected = 'feat(x): 新功能\n\n- 第一条\n- 第二条\n- 第三条';
+if (multi !== expected) fail(`cleanMessage mangled the body: ${JSON.stringify(multi)}`);
+if (cleanMessage('fix(y): 修复问题') !== 'fix(y): 修复问题') fail('cleanMessage broke the single-line form');
 
 console.log('OK: ai-commit skill is valid and wired (skill + tool, no slash command)');
